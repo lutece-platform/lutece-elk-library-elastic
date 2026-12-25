@@ -58,6 +58,7 @@ public class Elastic
 
     private static final int DELETE_BY_QUERY_MAX_PASSES = 3;
     private static final long DELETE_BY_QUERY_PAUSE_MS = 200;
+    private static final String ERROR_INDEX_NOT_FOUND = "index_not_found_exception";
 
     /**
      * Constructor
@@ -213,6 +214,11 @@ public class Elastic
         }
         catch( HttpAccessException ex )
         {
+            if ( isIndexNotFound( ex ) )
+            {
+                // no index, hence no document to delete
+                return StringUtils.EMPTY;
+            }
             throw new ElasticClientException( "ElasticLibrary : Error deleting document : " + ex.getMessage( ), ex );
         }
         return strResponse;
@@ -244,6 +250,11 @@ public class Elastic
             }
             catch( HttpAccessException ex )
             {
+                if ( isIndexNotFound( ex ) )
+                {
+                    // no index, hence no document to delete
+                    return StringUtils.EMPTY;
+                }
                 throw new ElasticClientException( "ElasticLibrary : Error deleting by query : " + ex.getMessage( ), ex );
             }
             lConflicts = getVersionConflicts( strResponse );
@@ -255,6 +266,20 @@ public class Elastic
         }
         throw new ElasticClientException( "ElasticLibrary : Error deleting by query : " + lConflicts + " document(s) still in version_conflicts after "
                 + DELETE_BY_QUERY_MAX_PASSES + " passes : " + strResponse, null );
+    }
+
+    /**
+     * Tells whether Elastic answered that the index does not exist (never indexed yet, or removed). Any other error, another 404 included, is not
+     * concerned.
+     *
+     * @param ex
+     *            the error of the call
+     * @return true if the index does not exist
+     */
+    private static boolean isIndexNotFound( HttpAccessException ex )
+    {
+        return ex instanceof InvalidResponseStatus && ( (InvalidResponseStatus) ex ).getResponseStatus( ) == HttpStatus.SC_NOT_FOUND
+                && StringUtils.contains( ( (InvalidResponseStatus) ex ).getResponseBody( ), ERROR_INDEX_NOT_FOUND );
     }
 
     /**
