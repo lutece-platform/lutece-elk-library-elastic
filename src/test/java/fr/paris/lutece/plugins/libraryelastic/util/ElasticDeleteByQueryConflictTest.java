@@ -70,6 +70,8 @@ public class ElasticDeleteByQueryConflictTest
 
     private HttpServer _server;
     private final List<String> _listRequestUris = new CopyOnWriteArrayList<>( );
+    private final List<String> _listRefreshUris = new CopyOnWriteArrayList<>( );
+    private final List<String> _listAllUris = new CopyOnWriteArrayList<>( );
 
     @BeforeAll
     public void loadProperties( ) throws IOException
@@ -85,6 +87,8 @@ public class ElasticDeleteByQueryConflictTest
             _server.stop( 0 );
         }
         _listRequestUris.clear( );
+        _listRefreshUris.clear( );
+        _listAllUris.clear( );
     }
 
     /**
@@ -96,10 +100,12 @@ public class ElasticDeleteByQueryConflictTest
         _server = HttpServer.create( new InetSocketAddress( "127.0.0.1", 0 ), 0 );
         _server.createContext( "/", exchange -> {
             String strUri = exchange.getRequestURI( ).toString( );
-            _listRequestUris.add( strUri );
             exchange.getRequestBody( ).readAllBytes( );
-            boolean bProceed = strUri.contains( "conflicts=proceed" );
-            String strBody = bProceed ? proceedAnswer.apply( _listRequestUris.size( ) ) : CONFLICT_409;
+            boolean bRefresh = strUri.endsWith( "_refresh" );
+            ( bRefresh ? _listRefreshUris : _listRequestUris ).add( strUri );
+            _listAllUris.add( strUri );
+            boolean bProceed = bRefresh || strUri.contains( "conflicts=proceed" );
+            String strBody = bRefresh ? "{}" : bProceed ? proceedAnswer.apply( _listRequestUris.size( ) ) : CONFLICT_409;
             byte [ ] body = strBody.getBytes( StandardCharsets.UTF_8 );
             exchange.getResponseHeaders( ).add( "Content-Type", "application/json" );
             exchange.sendResponseHeaders( bProceed ? 200 : 409, body.length );
@@ -126,6 +132,21 @@ public class ElasticDeleteByQueryConflictTest
         assertEquals( 2, _listRequestUris.size( ), "a second _delete_by_query for the documents in conflict" );
         assertTrue( _listRequestUris.get( 0 ).contains( "_delete_by_query" ) && _listRequestUris.get( 0 ).contains( "conflicts=proceed" ),
                 _listRequestUris.get( 0 ) );
+    }
+
+    /**
+     * The index is refreshed once before the first pass: the documents just written by an indexing are found by the query.
+     */
+    @Test
+    public void testIndexRefreshedBeforeTheDeletion( ) throws Exception
+    {
+        Elastic elastic = startServer( n -> n == 1 ? "{\"deleted\":3,\"version_conflicts\":2,\"failures\":[]}"
+                : "{\"deleted\":2,\"version_conflicts\":0,\"failures\":[]}" );
+
+        elastic.deleteByQuery( INDEX, QUERY );
+
+        assertEquals( 1, _listRefreshUris.size( ), "one refresh" );
+        assertTrue( _listAllUris.get( 0 ).endsWith( INDEX + "/_refresh" ), _listAllUris.get( 0 ) );
     }
 
     /**

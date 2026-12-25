@@ -246,6 +246,11 @@ public class Elastic
         {
             try
             {
+                if ( nPass == 1 )
+                {
+                    // the query only finds the documents already visible to a search: without it, the ones written in the last second stay
+                    _connexion.POST( getURI( strIndex ) + Constants.PATH_QUERY_REFRESH, StringUtils.EMPTY );
+                }
                 strResponse = _connexion.POST( strURI, strQuery );
             }
             catch( HttpAccessException ex )

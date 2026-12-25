@@ -33,20 +33,15 @@
  */
 package fr.paris.lutece.plugins.libraryelastic.util;
 
-import org.apache.logging.log4j.LogManager;
-import org.apache.logging.log4j.Logger;
-
 /**
  * ElasticClientException
  */
 public class ElasticClientException extends Exception
 {
-	private static final String LOGGER = "lutece.application";
-	private static final Logger _logger = LogManager.getLogger( LOGGER );
+    private static final long serialVersionUID = 1L;
 
     public ElasticClientException( String strMessage, Throwable exception )
     {
         super( strMessage, exception );
-        _logger.error( strMessage, exception );
     }
 }
