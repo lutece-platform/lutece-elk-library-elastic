@@ -48,6 +48,8 @@ import fr.paris.lutece.util.httpaccess.HttpAccessException;
 import fr.paris.lutece.util.httpaccess.InvalidResponseStatus;
 
 import org.apache.commons.lang3.StringUtils;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
 import org.apache.hc.core5.http.HttpStatus;
 
 /**
@@ -55,6 +57,7 @@ import org.apache.hc.core5.http.HttpStatus;
  */
 public class Elastic
 {
+    private static final Logger LOGGER = LogManager.getLogger( );
     /**
      * Receives the identifiers read by {@link Elastic#scanIds(String, String, IdPredicate)}
      */
@@ -505,7 +508,7 @@ public class Elastic
 
     /**
      * Read the identifiers of all the documents that match a query, whatever their number, on a frozen view of the index (point in time, Elasticsearch 7.12 or
-     * later). The documents already written are made visible to the search before. The view expires by itself.
+     * later; a server without it answers with an error). The documents already written are made visible to the search before.
      * 
      * @param strIndex
      *            The index
@@ -519,12 +522,14 @@ public class Elastic
      */
     public boolean scanIds( String strIndex, String strQuery, IdPredicate predicate ) throws ElasticClientException
     {
+        String strPointInTime = null;
+        boolean bPageRead = false;
         try
         {
             _connexion.POST( getURI( strIndex ) + Constants.PATH_QUERY_REFRESH, StringUtils.EMPTY );
-            String strPointInTime = _mapper
-                    .readTree( _connexion.POST( getURI( strIndex ) + Constants.PATH_QUERY_POINT_IN_TIME + SCAN_KEEP_ALIVE, StringUtils.EMPTY ) ).path( "id" )
-                    .asText( );
+            strPointInTime = _mapper.readTree( _connexion
+                    .POST( getURI( strIndex ) + Constants.PATH_QUERY_POINT_IN_TIME + Constants.PARAM_KEEP_ALIVE + SCAN_KEEP_ALIVE, StringUtils.EMPTY ) )
+                    .path( "id" ).asText( );
             ObjectNode search = _mapper.createObjectNode( ).put( "size", SCAN_PAGE_SIZE ).put( "_source", false ).put( "track_total_hits", false );
             search.set( "query", _mapper.readTree( strQuery ) );
             search.putArray( "sort" ).addObject( ).put( "_shard_doc", "asc" );
@@ -534,6 +539,7 @@ public class Elastic
                 search.putObject( "pit" ).put( "id", strPointInTime ).put( "keep_alive", SCAN_KEEP_ALIVE );
                 JsonNode result = _mapper.readTree( _connexion.POST( getURI( StringUtils.EMPTY ) + Constants.PATH_QUERY_SEARCH, search.toString( ) ) );
                 JsonNode hits = result.path( "hits" ).path( "hits" );
+                bPageRead = true;
 
                 // a partial answer must not be taken for the whole index
                 if ( !hits.isArray( ) || result.path( "timed_out" ).asBoolean( ) || result.path( "_shards" ).path( "failed" ).asInt( ) > 0 )
@@ -561,11 +567,61 @@ public class Elastic
             {
                 return true;
             }
+            if ( !bPageRead && isReadingNotSupported( ex, strPointInTime != null ) )
+            {
+                throw new ElasticNotSupportedException( "ElasticLibrary : The server does not know the reading of the identifiers : " + reason( ex ), ex );
+            }
             throw new ElasticClientException( "ElasticLibrary : Error reading the identifiers : " + reason( ex ), ex );
         }
         catch( JsonProcessingException ex )
         {
             throw new ElasticClientException( "ElasticLibrary : Error reading the identifiers : " + reason( ex ), ex );
+        }
+        finally
+        {
+            closePointInTime( strPointInTime );
+        }
+    }
+
+    /**
+     * Tell whether the server does not know the reading of the identifiers. A view lost during the reading (server restarted, view expired) is not this case.
+     * 
+     * @param ex
+     *            The failure, before the first page is read
+     * @param bViewOpen
+     *            true if the view is open: Elasticsearch 7.10 and 7.11 open it, then refuse the sort
+     * @return true if the server does not know it
+     */
+    private static boolean isReadingNotSupported( HttpAccessException ex, boolean bViewOpen )
+    {
+        if ( !( ex instanceof InvalidResponseStatus ) )
+        {
+            return false;
+        }
+        int nStatus = ( (InvalidResponseStatus) ex ).getResponseStatus( );
+        return nStatus == HttpStatus.SC_BAD_REQUEST
+                || ( !bViewOpen && ( nStatus == HttpStatus.SC_NOT_FOUND || nStatus == HttpStatus.SC_METHOD_NOT_ALLOWED ) );
+    }
+
+    /**
+     * Release the frozen view of an index. Without this call, or when it fails, the server releases it when it expires.
+     * 
+     * @param strPointInTime
+     *            The identifier of the view, may be null
+     */
+    private void closePointInTime( String strPointInTime )
+    {
+        if ( StringUtils.isNotEmpty( strPointInTime ) )
+        {
+            try
+            {
+                _connexion.DELETE( getURI( StringUtils.EMPTY ) + Constants.PATH_QUERY_POINT_IN_TIME,
+                        _mapper.createObjectNode( ).put( "id", strPointInTime ).toString( ) );
+            }
+            catch( HttpAccessException ex )
+            {
+                LOGGER.debug( "The view of the index is not released, it expires in {} : {}", SCAN_KEEP_ALIVE, reason( ex ) );
+            }
         }
     }
 

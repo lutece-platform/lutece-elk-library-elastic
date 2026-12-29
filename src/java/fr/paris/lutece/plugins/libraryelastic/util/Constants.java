@@ -40,7 +40,8 @@ public final class Constants
 {
     public static final String PATH_QUERY_SUGGEST = "_suggest";
     public static final String PATH_QUERY_SEARCH = "_search";
-    public static final String PATH_QUERY_POINT_IN_TIME = "_pit?keep_alive=";
+    public static final String PATH_QUERY_POINT_IN_TIME = "_pit";
+    public static final String PARAM_KEEP_ALIVE = "?keep_alive=";
     public static final String PATH_QUERY_MAPPING = "_mapping";
     public static final String PATH_QUERY_BULK = "_bulk";
     public static final String PATH_QUERY_UPDATE = "_update";

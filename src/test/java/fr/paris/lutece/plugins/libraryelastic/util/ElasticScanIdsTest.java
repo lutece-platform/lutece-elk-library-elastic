@@ -35,6 +35,7 @@ package fr.paris.lutece.plugins.libraryelastic.util;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -55,6 +56,7 @@ import org.junit.jupiter.api.TestInstance.Lifecycle;
 import com.sun.net.httpserver.HttpServer;
 
 import fr.paris.lutece.portal.service.util.AppPropertiesService;
+import fr.paris.lutece.util.httpaccess.InvalidResponseStatus;
 
 /**
  * Reading of the identifiers of an index, page by page, and update of its mappings
@@ -67,6 +69,8 @@ public class ElasticScanIdsTest
     private static final String EMPTY_PAGE = "{\"pit_id\":\"p3\",\"hits\":{\"hits\":[]}}";
 
     private HttpServer _server;
+    private int _nSearchStatus = 200;
+    private int _nRefreshStatus;
     private final List<String> _listRequests = new CopyOnWriteArrayList<>( );
 
     @BeforeAll
@@ -80,6 +84,8 @@ public class ElasticScanIdsTest
     {
         _server.stop( 0 );
         _listRequests.clear( );
+        _nSearchStatus = 200;
+        _nRefreshStatus = 0;
     }
 
     /** Stub of Elasticsearch: the searches get the given pages, one after the other */
@@ -93,7 +99,8 @@ public class ElasticScanIdsTest
             String strBody = strUri.contains( "_search" ) || nStatus != 200 ? listPages.remove( 0 ) : "{\"id\":\"p1\"}";
             byte [ ] body = strBody.getBytes( StandardCharsets.UTF_8 );
             exchange.getResponseHeaders( ).add( "Content-Type", "application/json" );
-            exchange.sendResponseHeaders( nStatus, body.length );
+            int nAnswer = strUri.contains( "_refresh" ) && _nRefreshStatus != 0 ? _nRefreshStatus : nStatus;
+            exchange.sendResponseHeaders( strUri.contains( "_search" ) ? _nSearchStatus : nAnswer, body.length );
             try ( OutputStream out = exchange.getResponseBody( ) )
             {
                 out.write( body );
@@ -122,7 +129,8 @@ public class ElasticScanIdsTest
         assertTrue( elastic.scanIds( INDEX, MATCH_ALL, listIds::add ) );
 
         assertEquals( List.of( "1", "2", "3" ), listIds );
-        assertEquals( 5, _listRequests.size( ), _listRequests.toString( ) );
+        assertEquals( 6, _listRequests.size( ), _listRequests.toString( ) );
+        assertEquals( "DELETE /_pit {\"id\":\"p3\"}", _listRequests.get( 5 ) );
         assertTrue( _listRequests.get( 0 ).startsWith( "POST /formsdatasource/_refresh" ) );
         assertTrue( _listRequests.get( 1 ).startsWith( "POST /formsdatasource/_pit?keep_alive=" ) );
         assertTrue( _listRequests.get( 2 ).startsWith( "POST /_search" ) && !_listRequests.get( 2 ).contains( "search_after" ) );
@@ -136,7 +144,7 @@ public class ElasticScanIdsTest
         Elastic elastic = startServer( 200, page( "p2", "1", "2" ) );
 
         assertFalse( elastic.scanIds( INDEX, MATCH_ALL, strId -> !"1".equals( strId ) ) );
-        assertEquals( 3, _listRequests.size( ) );
+        assertEquals( "DELETE /_pit {\"id\":\"p1\"}", _listRequests.get( 3 ) );
     }
 
     /** A part of the index that is not read must not be taken for an empty one */
@@ -145,6 +153,46 @@ public class ElasticScanIdsTest
     {
         Elastic elastic = startServer( 200, "{\"_shards\":{\"failed\":1},\"hits\":{\"hits\":[]}}" );
         assertThrows( ElasticClientException.class, ( ) -> elastic.scanIds( INDEX, MATCH_ALL, strId -> true ) );
+    }
+
+    /** Elasticsearch 7.10 and 7.11 open the view, then refuse the sort: the caller gets the status, and the view is closed */
+    @Test
+    public void testTheSortIsRefused( ) throws Exception
+    {
+        _nSearchStatus = 400;
+        Elastic elastic = startServer( 200, "{\"error\":{\"reason\":\"No mapping found for [_shard_doc] in order to sort on\"},\"status\":400}" );
+
+        ElasticClientException e = assertThrows( ElasticNotSupportedException.class, ( ) -> elastic.scanIds( INDEX, MATCH_ALL, strId -> true ) );
+
+        assertEquals( 400, assertInstanceOf( InvalidResponseStatus.class, e.getCause( ) ).getResponseStatus( ) );
+        assertEquals( "DELETE /_pit {\"id\":\"p1\"}", _listRequests.get( 3 ) );
+    }
+
+    @Test
+    public void testTheViewIsRefused( ) throws Exception
+    {
+        Elastic elastic = startServer( 405, "{\"status\":405}", "{\"status\":405}" );
+        _nRefreshStatus = 200;
+        assertThrows( ElasticNotSupportedException.class, ( ) -> elastic.scanIds( INDEX, MATCH_ALL, strId -> true ) );
+        assertEquals( 2, _listRequests.size( ) );
+    }
+
+    /** A view lost during the reading is a passing failure, not an old server */
+    @Test
+    public void testTheViewIsLost( ) throws Exception
+    {
+        Elastic elastic = startServer( 200, page( "p2", "1" ), "{\"error\":{\"type\":\"search_context_missing_exception\"},\"status\":404}" );
+        ElasticClientException e = assertThrows( ElasticClientException.class, ( ) -> elastic.scanIds( INDEX, MATCH_ALL, strId -> {
+            _nSearchStatus = 404;
+            return true;
+        } ) );
+        assertFalse( e instanceof ElasticNotSupportedException );
+
+        stopServer( );
+        _nSearchStatus = 404;
+        Elastic elasticFirstPage = startServer( 200, "{\"error\":{\"type\":\"search_context_missing_exception\"},\"status\":404}" );
+        e = assertThrows( ElasticClientException.class, ( ) -> elasticFirstPage.scanIds( INDEX, MATCH_ALL, strId -> true ) );
+        assertFalse( e instanceof ElasticNotSupportedException );
     }
 
     @Test

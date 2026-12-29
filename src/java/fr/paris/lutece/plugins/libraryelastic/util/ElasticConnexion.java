@@ -129,6 +129,22 @@ public final class ElasticConnexion
     }
 
     /**
+     * Send a DELETE request with a body to Elastic Search server
+     *
+     * @param strURI
+     *            the uri
+     * @param strJSON
+     *            the json
+     * @throws HttpAccessException
+     *             http access exception
+     * @return the string
+     */
+    public String DELETE( String strURI, String strJSON ) throws HttpAccessException
+    {
+        return _clientHttp.doDeleteJSON( strURI, strJSON, _authenticator, null, null, null );
+    }
+
+    /**
      * Build an authenticathor to access the site repository.
      *
      * @param strLogin
