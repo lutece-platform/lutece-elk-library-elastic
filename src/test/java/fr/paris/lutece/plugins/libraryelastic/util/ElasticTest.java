@@ -33,10 +33,16 @@
  */
 package fr.paris.lutece.plugins.libraryelastic.util;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Map;
+import java.util.Set;
 
 import org.apache.commons.io.IOUtils;
 import org.junit.jupiter.api.AfterEach;
@@ -46,6 +52,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.TestInstance.Lifecycle;
 
+import fr.paris.lutece.plugins.libraryelastic.business.bulk.BulkRequest;
+import fr.paris.lutece.plugins.libraryelastic.business.bulk.IndexSubRequest;
 import fr.paris.lutece.plugins.libraryelastic.business.search.BoolQuery;
 import fr.paris.lutece.plugins.libraryelastic.business.search.MatchLeaf;
 import fr.paris.lutece.plugins.libraryelastic.business.search.SearchRequest;
@@ -79,6 +87,39 @@ public class ElasticTest
     public void deleteIndex( ) throws ElasticClientException
     {
         _elastic.deleteIndex( INDEX );
+    }
+
+    /**
+     * The identifiers of an index larger than a page are all read, also when documents are deleted meanwhile, and the mappings of the index can be completed
+     * 
+     * @throws ElasticClientException
+     *             if a call fails
+     */
+    @Test
+    public void testScanIds( ) throws ElasticClientException
+    {
+        int nDocuments = 10500;
+        BulkRequest bulk = new BulkRequest( );
+        for ( int i = 0; i < nDocuments; i++ )
+        {
+            bulk.addAction( new IndexSubRequest( ( i % 2 == 0 ? "site_" : "site-2_" ) + i ), Map.of( "rank", i ) );
+        }
+        _elastic.createByBulk( INDEX, bulk );
+        Set<String> setIds = new HashSet<>( );
+
+        assertTrue( _elastic.scanIds( INDEX, "{\"match_all\":{}}", strId -> {
+            if ( setIds.isEmpty( ) )
+            {
+                _elastic.deleteByQuery( INDEX, "{\"query\":{\"range\":{\"rank\":{\"gte\":10000}}}}" );
+            }
+            return setIds.add( strId );
+        } ) );
+
+        assertEquals( nDocuments, setIds.size( ) );
+        assertEquals( nDocuments / 2, setIds.stream( ).filter( strId -> strId.startsWith( "site_" ) ).count( ) );
+        _elastic.updateMappings( INDEX, "{\"mappings\":{\"properties\":{\"added\":{\"type\":\"keyword\"}}}}" );
+        assertThrows( ElasticClientException.class,
+                ( ) -> _elastic.updateMappings( INDEX, "{\"mappings\":{\"properties\":{\"added\":{\"type\":\"long\"}}}}" ) );
     }
 
     /**

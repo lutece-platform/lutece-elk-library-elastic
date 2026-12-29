@@ -38,6 +38,7 @@ import java.util.regex.Pattern;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 
 import fr.paris.lutece.plugins.libraryelastic.business.bulk.BulkRequest;
@@ -54,6 +55,22 @@ import org.apache.hc.core5.http.HttpStatus;
  */
 public class Elastic
 {
+    /**
+     * Receives the identifiers read by {@link Elastic#scanIds(String, String, IdPredicate)}
+     */
+    @FunctionalInterface
+    public interface IdPredicate
+    {
+        /**
+         * @param strId
+         *            The identifier of a document
+         * @return false to stop the reading
+         * @throws ElasticClientException
+         *             If the documents read cannot be processed: the reading stops with this error
+         */
+        boolean test( String strId ) throws ElasticClientException;
+    }
+
     private static final Pattern PATTERN_ERROR_TYPE = Pattern.compile( "\"type\"\\s*:\\s*\"([a-z_]{1,80})\"" );
     private static ObjectMapper _mapper = new ObjectMapper( ).registerModule( new JavaTimeModule( ) );
     private ElasticConnexion _connexion;
@@ -61,6 +78,9 @@ public class Elastic
 
     private static final int DELETE_BY_QUERY_MAX_PASSES = 3;
     private static final long DELETE_BY_QUERY_PAUSE_MS = 200;
+    private static final int SCAN_PAGE_SIZE = 10000;
+    // renewed at each page: the time given to the caller to process the documents of one page
+    private static final String SCAN_KEEP_ALIVE = "5m";
     private static final String ERROR_INDEX_NOT_FOUND = "index_not_found_exception";
 
     /**
@@ -481,6 +501,94 @@ public class Elastic
             throw new ElasticClientException( "ElasticLibrary : Error searching object : " + reason( ex ), ex );
         }
         return strResponse;
+    }
+
+    /**
+     * Read the identifiers of all the documents that match a query, whatever their number, on a frozen view of the index (point in time, Elasticsearch 7.12 or
+     * later). The documents already written are made visible to the search before. The view expires by itself.
+     * 
+     * @param strIndex
+     *            The index
+     * @param strQuery
+     *            The query as JSON, for example {"match_all":{}}
+     * @param predicate
+     *            Receives each identifier, and returns false to stop
+     * @return true if all the identifiers were read, false if the predicate stopped. Without the index, there is no document: true.
+     * @throws ElasticClientException
+     *             If a problem occurs connecting Elastic, or if a part of the index cannot be read
+     */
+    public boolean scanIds( String strIndex, String strQuery, IdPredicate predicate ) throws ElasticClientException
+    {
+        try
+        {
+            _connexion.POST( getURI( strIndex ) + Constants.PATH_QUERY_REFRESH, StringUtils.EMPTY );
+            String strPointInTime = _mapper
+                    .readTree( _connexion.POST( getURI( strIndex ) + Constants.PATH_QUERY_POINT_IN_TIME + SCAN_KEEP_ALIVE, StringUtils.EMPTY ) ).path( "id" )
+                    .asText( );
+            ObjectNode search = _mapper.createObjectNode( ).put( "size", SCAN_PAGE_SIZE ).put( "_source", false ).put( "track_total_hits", false );
+            search.set( "query", _mapper.readTree( strQuery ) );
+            search.putArray( "sort" ).addObject( ).put( "_shard_doc", "asc" );
+
+            while ( true )
+            {
+                search.putObject( "pit" ).put( "id", strPointInTime ).put( "keep_alive", SCAN_KEEP_ALIVE );
+                JsonNode result = _mapper.readTree( _connexion.POST( getURI( StringUtils.EMPTY ) + Constants.PATH_QUERY_SEARCH, search.toString( ) ) );
+                JsonNode hits = result.path( "hits" ).path( "hits" );
+
+                // a partial answer must not be taken for the whole index
+                if ( !hits.isArray( ) || result.path( "timed_out" ).asBoolean( ) || result.path( "_shards" ).path( "failed" ).asInt( ) > 0 )
+                {
+                    throw new ElasticClientException( "ElasticLibrary : Error reading the identifiers : the answer is not complete", null );
+                }
+                for ( JsonNode hit : hits )
+                {
+                    if ( !predicate.test( hit.path( Constants.ELK_ID ).asText( ) ) )
+                    {
+                        return false;
+                    }
+                }
+                if ( hits.isEmpty( ) )
+                {
+                    return true;
+                }
+                search.set( "search_after", hits.get( hits.size( ) - 1 ).path( "sort" ) );
+                strPointInTime = result.path( "pit_id" ).asText( strPointInTime );
+            }
+        }
+        catch( HttpAccessException ex )
+        {
+            if ( isIndexNotFound( ex ) )
+            {
+                return true;
+            }
+            throw new ElasticClientException( "ElasticLibrary : Error reading the identifiers : " + reason( ex ), ex );
+        }
+        catch( JsonProcessingException ex )
+        {
+            throw new ElasticClientException( "ElasticLibrary : Error reading the identifiers : " + reason( ex ), ex );
+        }
+    }
+
+    /**
+     * Update the mappings of an existing index
+     * 
+     * @param strIndex
+     *            The index
+     * @param strJsonMappings
+     *            The mappings, as for {@link #createMappings(String, String)}
+     * @throws ElasticClientException
+     *             If Elastic refuses them: the type of an existing field cannot be changed
+     */
+    public void updateMappings( String strIndex, String strJsonMappings ) throws ElasticClientException
+    {
+        try
+        {
+            _connexion.PUT( getURI( strIndex ) + Constants.PATH_QUERY_MAPPING, _mapper.readTree( strJsonMappings ).path( "mappings" ).toString( ) );
+        }
+        catch( JsonProcessingException | HttpAccessException ex )
+        {
+            throw new ElasticClientException( "ElasticLibrary : Error updating the mappings : " + reason( ex ), ex );
+        }
     }
 
     /**
