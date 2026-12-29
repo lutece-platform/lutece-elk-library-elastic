@@ -163,7 +163,7 @@ public class ElasticDeleteByQueryConflictTest
     }
 
     /**
-     * The message gives the status, never the URL nor the answer of the server, which may quote a document
+     * The message gives the status and the type of the error, never the URL nor the answer of the server, which may quote a document
      */
     @Test
     public void testTheMessageHoldsNeitherTheUrlNorTheAnswer( ) throws Exception
@@ -172,6 +172,6 @@ public class ElasticDeleteByQueryConflictTest
 
         ElasticClientException ex = assertThrows( ElasticClientException.class, ( ) -> elastic.create( INDEX, "1455_1", "{}" ) );
 
-        assertTrue( ex.getMessage( ).endsWith( "HTTP status 409" ), ex.getMessage( ) );
+        assertTrue( ex.getMessage( ).endsWith( "HTTP status 409 (version_conflict_engine_exception)" ), ex.getMessage( ) );
     }
 }

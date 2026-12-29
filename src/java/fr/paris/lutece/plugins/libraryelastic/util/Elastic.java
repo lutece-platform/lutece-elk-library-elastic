@@ -33,6 +33,8 @@
  */
 package fr.paris.lutece.plugins.libraryelastic.util;
 
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -52,6 +54,7 @@ import org.apache.hc.core5.http.HttpStatus;
  */
 public class Elastic
 {
+    private static final Pattern PATTERN_ERROR_TYPE = Pattern.compile( "\"type\"\\s*:\\s*\"([a-z_]{1,80})\"" );
     private static ObjectMapper _mapper = new ObjectMapper( ).registerModule( new JavaTimeModule( ) );
     private ElasticConnexion _connexion;
     private String _strServerUrl;
@@ -278,13 +281,16 @@ public class Elastic
      *
      * @param ex
      *            the error of the call, given as the cause of the exception thrown
-     * @return the HTTP status, or the classes of the error and of its first cause
+     * @return the HTTP status with the type of the error given by the server (a fixed word, not its text), or the classes of the error and of its first cause
      */
     private static String reason( Exception ex )
     {
         if ( ex instanceof InvalidResponseStatus )
         {
-            return "HTTP status " + ( (InvalidResponseStatus) ex ).getResponseStatus( );
+            InvalidResponseStatus status = (InvalidResponseStatus) ex;
+            Matcher type = PATTERN_ERROR_TYPE.matcher( status.getResponseBody( ) == null ? "" : status.getResponseBody( ) );
+
+            return "HTTP status " + status.getResponseStatus( ) + ( type.find( ) ? " (" + type.group( 1 ) + ")" : "" );
         }
 
         Throwable root = ex;
