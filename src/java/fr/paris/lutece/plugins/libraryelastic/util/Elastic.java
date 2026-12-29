@@ -138,7 +138,7 @@ public class Elastic
         }
         catch( JsonProcessingException | HttpAccessException ex )
         {
-            throw new ElasticClientException( "ElasticLibrary : Error creating object : " + ex.getMessage( ), ex );
+            throw new ElasticClientException( "ElasticLibrary : Error creating object : " + reason( ex ), ex );
         }
         return strResponse;
     }
@@ -164,7 +164,7 @@ public class Elastic
         }
         catch( JsonProcessingException | HttpAccessException ex )
         {
-            throw new ElasticClientException( "ElasticLibrary : Error processing bulking request : " + ex.getMessage( ), ex );
+            throw new ElasticClientException( "ElasticLibrary : Error processing bulking request : " + reason( ex ), ex );
         }
         return strResponse;
     }
@@ -188,7 +188,7 @@ public class Elastic
         }
         catch( HttpAccessException ex )
         {
-            throw new ElasticClientException( "ElasticLibrary : Error deleting index : " + ex.getMessage( ), ex );
+            throw new ElasticClientException( "ElasticLibrary : Error deleting index : " + reason( ex ), ex );
         }
         return strResponse;
     }
@@ -219,7 +219,7 @@ public class Elastic
                 // no index, hence no document to delete
                 return StringUtils.EMPTY;
             }
-            throw new ElasticClientException( "ElasticLibrary : Error deleting document : " + ex.getMessage( ), ex );
+            throw new ElasticClientException( "ElasticLibrary : Error deleting document : " + reason( ex ), ex );
         }
         return strResponse;
     }
@@ -260,7 +260,7 @@ public class Elastic
                     // no index, hence no document to delete
                     return StringUtils.EMPTY;
                 }
-                throw new ElasticClientException( "ElasticLibrary : Error deleting by query : " + ex.getMessage( ), ex );
+                throw new ElasticClientException( "ElasticLibrary : Error deleting by query : " + reason( ex ), ex );
             }
             lConflicts = getVersionConflicts( strResponse );
             if ( lConflicts == 0 )
@@ -270,7 +270,31 @@ public class Elastic
             pauseBeforeNextPass( nPass );
         }
         throw new ElasticClientException( "ElasticLibrary : Error deleting by query : " + lConflicts + " document(s) still in version_conflicts after "
-                + DELETE_BY_QUERY_MAX_PASSES + " passes : " + strResponse, null );
+                + DELETE_BY_QUERY_MAX_PASSES + " passes", null );
+    }
+
+    /**
+     * Gives the reason of a failure without the message of the exception, which holds the URL and may hold the answer of the server or the document
+     *
+     * @param ex
+     *            the error of the call, given as the cause of the exception thrown
+     * @return the HTTP status, or the classes of the error and of its first cause
+     */
+    private static String reason( Exception ex )
+    {
+        if ( ex instanceof InvalidResponseStatus )
+        {
+            return "HTTP status " + ( (InvalidResponseStatus) ex ).getResponseStatus( );
+        }
+
+        Throwable root = ex;
+
+        while ( root.getCause( ) != null && root.getCause( ) != root )
+        {
+            root = root.getCause( );
+        }
+
+        return ex.getClass( ).getSimpleName( ) + ( root == ex ? "" : ", caused by " + root.getClass( ).getName( ) );
     }
 
     /**
@@ -364,7 +388,7 @@ public class Elastic
         }
         catch( JsonProcessingException | HttpAccessException ex )
         {
-            throw new ElasticClientException( "ElasticLibrary : Error updating by query : " + ex.getMessage( ), ex );
+            throw new ElasticClientException( "ElasticLibrary : Error updating by query : " + reason( ex ), ex );
         }
         return strResponse;
     }
@@ -391,11 +415,11 @@ public class Elastic
             {
                 return false;
             }
-            throw new ElasticClientException( "ElasticLibrary : Error getting index : " + ex.getMessage( ), ex );
+            throw new ElasticClientException( "ElasticLibrary : Error getting index : " + reason( ex ), ex );
         }
         catch( HttpAccessException ex )
         {
-            throw new ElasticClientException( "ElasticLibrary : Error getting index : " + ex.getMessage( ), ex );
+            throw new ElasticClientException( "ElasticLibrary : Error getting index : " + reason( ex ), ex );
         }
         return true;
     }
@@ -422,7 +446,7 @@ public class Elastic
         }
         catch( JsonProcessingException | HttpAccessException ex )
         {
-            throw new ElasticClientException( "ElasticLibrary : Error searching object : " + ex.getMessage( ), ex );
+            throw new ElasticClientException( "ElasticLibrary : Error searching object : " + reason( ex ), ex );
         }
         return strResponse;
     }
@@ -448,7 +472,7 @@ public class Elastic
         }
         catch( HttpAccessException ex )
         {
-            throw new ElasticClientException( "ElasticLibrary : Error searching object : " + ex.getMessage( ), ex );
+            throw new ElasticClientException( "ElasticLibrary : Error searching object : " + reason( ex ), ex );
         }
         return strResponse;
     }
@@ -479,7 +503,7 @@ public class Elastic
         }
         catch( JsonProcessingException | HttpAccessException ex )
         {
-            throw new ElasticClientException( "ElasticLibrary : Error suggesting object : " + ex.getMessage( ), ex );
+            throw new ElasticClientException( "ElasticLibrary : Error suggesting object : " + reason( ex ), ex );
         }
         return strResponse;
     }
@@ -506,7 +530,7 @@ public class Elastic
         }
         catch( HttpAccessException ex )
         {
-            throw new ElasticClientException( "ElasticLibrary : Error suggesting object : " + ex.getMessage( ), ex );
+            throw new ElasticClientException( "ElasticLibrary : Error suggesting object : " + reason( ex ), ex );
         }
         return strResponse;
     }
@@ -528,7 +552,7 @@ public class Elastic
         }
         catch( HttpAccessException ex )
         {
-            throw new ElasticClientException( "ElasticLibrary : Error creating mappings : " + ex.getMessage( ), ex );
+            throw new ElasticClientException( "ElasticLibrary : Error creating mappings : " + reason( ex ), ex );
         }
         return strResponse;
 
